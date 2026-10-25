@@ -91,6 +91,22 @@ class HuggingFaceConversationPromptGenerator:
             instances,
         ) = self._parse_selector(selector)
         selections, self.dataset_revision = self._load_instances(instances)
+        # LLAMA_BENCHY_DATASET_REVISION records which revision the operator meant
+        # this run to be against. The cache is keyed by dataset/config/split/
+        # instance (see _cache_path) and NOT by revision, on purpose, so a banked
+        # trajectory stays reusable when upstream moves -- but receipts should
+        # still carry the pin, and a pin that disagrees with what the cache holds
+        # is worth printing instead of hiding (hemera's 317c4eb, reworked for the
+        # name-keyed cache; its original text assumed a revision-keyed cache key).
+        pinned = os.environ.get("LLAMA_BENCHY_DATASET_REVISION")
+        if pinned:
+            if self.dataset_revision and pinned != self.dataset_revision:
+                print(
+                    f"note: LLAMA_BENCHY_DATASET_REVISION={pinned} disagrees with the "
+                    f"cached trajectory's revision ({self.dataset_revision}); using the "
+                    f"cached trajectory as-is"
+                )
+            self.dataset_revision = pinned
         self.row_ids = [int(item["row_id"]) for item in selections]
         self.instance_ids = [str(item["instance_id"]) for item in selections]
         self.trajectory_ids = [str(item["trajectory_id"]) for item in selections]

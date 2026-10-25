@@ -1,4 +1,5 @@
 import asyncio
+import os
 import subprocess
 import time
 import sys
@@ -83,7 +84,9 @@ class BenchmarkRunner:
 
     async def run_suite(self):
         # Initialize session
-        timeout = aiohttp.ClientTimeout(total=3600)
+        # Long Open-SWE trajectories can exceed the default one-hour request limit.
+        timeout_seconds = float(os.environ.get("LLAMA_BENCHY_HTTP_TIMEOUT_SECONDS", "3600"))
+        timeout = aiohttp.ClientTimeout(total=timeout_seconds)
         max_concurrency = max(self.config.concurrency_levels)
         connector = aiohttp.TCPConnector(limit=max_concurrency + 5, force_close=False, keepalive_timeout=600)
         latency = 0.0  # default in case of early interrupt
