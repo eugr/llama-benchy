@@ -44,12 +44,16 @@ class TokenizedCorpus:
         self.tokens = self._load_data() if load_data else []
 
     def _get_transformers_tokenizer(self, name: str):
+        import os
         from transformers import AutoTokenizer
 
         return AutoTokenizer.from_pretrained(
             name,
             use_fast=True,
-            trust_remote_code=False,
+            # Some checkpoints (e.g. Qwen4's native Qwen4Tokenizer) ship a
+            # custom Python tokenizer reachable only with trust_remote_code.
+            # Opt-in per run; off by default, matching prior behavior.
+            trust_remote_code=os.environ.get("LLAMA_BENCHY_TRUST_REMOTE_CODE") == "1",
         )
 
     def _get_tokenizer(self, model_name: str, tokenizer_name: Optional[str] = None):
