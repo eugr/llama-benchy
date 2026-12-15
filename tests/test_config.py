@@ -32,3 +32,36 @@ def test_parse_extra_body_accepts_aiperf_style_comma_separated_entries():
 def test_parse_extra_body_rejects_entries_without_separator():
     with pytest.raises(ValueError):
         BenchmarkConfig._parse_extra_body(["ignore_eos"])
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["--runs", "0"],
+        ["--runs", "-1"],
+        ["--concurrency", "1", "0"],
+        ["--concurrency", "-1"],
+    ],
+)
+def test_reject_empty_benchmark_batches(monkeypatch, capsys, args):
+    monkeypatch.setattr(
+        "sys.argv", ["llama-benchy", "--base-url", "http://localhost", "--model", "test", *args]
+    )
+    with pytest.raises(SystemExit) as exc:
+        BenchmarkConfig.from_args()
+    assert exc.value.code == 2
+    assert args[0] in capsys.readouterr().err
+
+
+def test_allow_single_run_without_warmup(monkeypatch):
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "llama-benchy", "--base-url", "http://localhost", "--model", "test",
+            "--runs", "1", "--concurrency", "1", "2", "--warmup-runs", "0",
+        ],
+    )
+    config = BenchmarkConfig.from_args()
+    assert config.num_runs == 1
+    assert config.concurrency_levels == [1, 2]
+    assert config.warmup_runs == 0

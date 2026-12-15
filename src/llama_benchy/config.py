@@ -388,6 +388,10 @@ class BenchmarkConfig(BaseModel):
 
         if args.no_results_on_fail:
             args.exit_on_first_fail = True
+        if args.runs < 1:
+            parser.error("--runs must be >= 1")
+        if any(level < 1 for level in args.concurrency):
+            parser.error("--concurrency values must be >= 1")
         if args.warmup_runs < 0:
             parser.error("--warmup-runs must be >= 0")
 
