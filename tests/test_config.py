@@ -17,6 +17,14 @@ def test_parse_extra_body_accepts_repeated_key_value_entries():
     }
 
 
+def test_parse_extra_body_preserves_separators_in_values():
+    extra = BenchmarkConfig._parse_extra_body([
+        "user:team=blue,metadata=region:west",
+    ])
+
+    assert extra == {"user": "team=blue", "metadata": "region:west"}
+
+
 def test_parse_extra_body_accepts_aiperf_style_comma_separated_entries():
     extra = BenchmarkConfig._parse_extra_body([
         "max_tokens:1024,min_tokens:1024,ignore_eos:true",

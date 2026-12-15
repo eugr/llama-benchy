@@ -92,17 +92,13 @@ class BenchmarkConfig(BaseModel):
         for item in values:
             entries = [entry.strip() for entry in item.split(",") if entry.strip()]
             for entry in entries:
-                if "=" in entry:
-                    key, raw_value = entry.split("=", 1)
-                elif ":" in entry:
-                    key, raw_value = entry.split(":", 1)
-                else:
+                parts = re.split(r"[=:]", entry, maxsplit=1)
+                if len(parts) != 2:
                     raise ValueError(
                         f"Invalid --extra-body entry '{entry}'. Use key=value or key:value."
                     )
 
-                key = key.strip()
-                raw_value = raw_value.strip()
+                key, raw_value = (part.strip() for part in parts)
                 if not key:
                     raise ValueError(f"Invalid --extra-body entry '{entry}': empty key.")
 
