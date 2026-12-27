@@ -301,8 +301,17 @@ This will run benchmarks for all combinations of pp (128, 256), tg (32, 64), and
 To test how the server performs in concurrent requests scenario, you can specify one or more concurrency levels using `--concurrency <N>` (e.g. `--concurrency 1 2 4`).
 
 When running with `concurrency > 1`, `llama-benchy` launches N parallel clients. The results table will include:
-*   **t/s (total)**: The aggregate throughput (tokens/sec) of all clients combined.
+*   **t/s (total)**: For generation, the aggregate rate from the earliest first token to the latest last token. This includes pauses while later requests are still processing their prompts.
 *   **t/s (req)**: The average throughput per client.
+
+Add `--concurrency-details` with `--concurrency 4` to see these extra columns in Markdown and CSV. JSON includes these metrics automatically for concurrent runs:
+
+*   **batch (ms)**: Time from the first request starting to the last response completing, including prompt processing and protocol overhead.
+*   **start spread (ms)**: Time from the earliest to the latest first token in a batch.
+*   **overlap (ms)**: Time from the latest first token to the earliest last token, or zero when there is no common interval.
+*   **overlap t/s**: Aggregate rate during that common interval. Count tokens strictly after its start and through its end. Only complete batches with timestamps for every request contribute; batches with zero overlap contribute to the duration but have no overlap rate.
+
+For example, if two streams generate from 1–5 s and 4–8 s, the total rate covers seven seconds, but the overlap rate covers only one. Compare the rates alongside the interval length: short intervals and bursty or interpolated token timestamps can give noisy rates. These are client observations, not GPU timings.
 
 This allows you to measure how the server scales and find the saturation point where adding more clients doesn't increase the total throughput.
 

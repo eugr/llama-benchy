@@ -1,3 +1,6 @@
+import csv
+import json
+
 import pytest
 
 from llama_benchy.client import RequestResult
@@ -67,3 +70,56 @@ def test_block_streaming_excludes_first_observed_block_from_decode_throughput():
     run = results.runs[0]
     assert run.tg_throughput is not None
     assert run.tg_throughput.mean == pytest.approx(256.0)
+
+
+def stream(*times):
+    return RequestResult(start_ts=0, first_token_ts=times[0], end_ts=times[-1] + 1,
+                         total_tokens=len(times), token_timestamps=list(times))
+
+
+def test_staggered_streams_keep_total_and_measure_common_interval(tmp_path):
+    results = BenchmarkResults()
+    # The shared interval is (4, 5]. Include both tokens at 5, neither block at 4.
+    batch = [stream(1, 2, 4, 5, 5), stream(4, 4, 4.5, 8)]
+    results.add('model', 100, 5, 0, 2, [batch], 0, 100)
+    run = results.runs[0]
+    assert run.tg_throughput.mean == pytest.approx(6 / 7)
+    assert run.first_token_spread_ms.mean == 3000
+    assert run.tg_overlap_ms.mean == 1000
+    assert run.tg_overlap_throughput.mean == 3
+    assert run.batch_elapsed_ms.mean == 9000
+    assert 'overlap t/s' not in results._generate_md_report(2)
+    assert 'overlap t/s' in results._generate_md_report(2, concurrency_details=True)
+    results.save_report(str(tmp_path / 'out.csv'), 'csv', 2)
+    assert 'tg_overlap_throughput_mean' not in (tmp_path / 'out.csv').read_text()
+    results.save_report(str(tmp_path / 'out.csv'), 'csv', 2, concurrency_details=True)
+    with (tmp_path / 'out.csv').open() as f:
+        tg = next(row for row in csv.DictReader(f) if row['test_name'].startswith('tg'))
+    assert float(tg['tg_overlap_throughput_mean']) == 3
+    assert float(tg['batch_elapsed_ms_mean']) == 9000
+    results.save_report(str(tmp_path / 'out.json'), 'json', 2)
+    report = json.loads((tmp_path / 'out.json').read_text())['benchmarks'][0]
+    assert report['tg_overlap_throughput']['values'] == [3]
+    assert report['batch_elapsed_ms']['values'] == [9000]
+
+
+def test_overlap_omits_incomplete_batches_and_undefined_rates():
+    results = BenchmarkResults()
+    batches = [[stream(1, 2), stream(2, 3)], [stream(1, 2), stream(3, 5)],
+               [stream(1, 2), RequestResult(error='failed')], [stream(1, 2)],
+               [stream(1, 2), RequestResult(first_token_ts=1, end_ts=2)]]
+    results.add('model', 100, 2, 0, 2, batches, 0, 100)
+    run = results.runs[0]
+    assert run.first_token_spread_ms.values == [1000, 2000]
+    assert run.tg_overlap_ms.values == [0, 0]
+    assert run.tg_overlap_throughput is None
+
+
+def test_aligned_streams_match_total_and_single_requests_have_no_overlap():
+    results = BenchmarkResults()
+    results.add('model', 100, 3, 0, 2, [[stream(1, 2, 3), stream(1, 2, 3)]], 0, 100)
+    run = results.runs[0]
+    assert run.first_token_spread_ms.mean == 0
+    assert run.tg_overlap_throughput.mean == run.tg_throughput.mean == 2
+    results.add('model', 100, 3, 0, 1, [[stream(1, 2, 3)]], 0, 100)
+    assert results.runs[1].tg_overlap_throughput is None

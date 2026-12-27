@@ -56,6 +56,7 @@ class BenchmarkConfig(BaseModel):
         None, description="Command to execute after each test run"
     )
     concurrency_levels: List[int] = Field(..., description="List of concurrency levels")
+    concurrency_details: bool = Field(False, description="Show concurrent timing details in Markdown and CSV")
     save_result: Optional[str] = Field(None, description="File to save results to")
     result_format: str = Field("md", description="Output format (md, json, csv)")
     save_total_throughput_timeseries: bool = Field(
@@ -338,6 +339,10 @@ class BenchmarkConfig(BaseModel):
             default=[1],
             help="List of concurrency levels (number of concurrent requests per test) - default: [1]",
         )
+        parser.add_argument(
+            "--concurrency-details", action="store_true",
+            help="Show batch elapsed time, first-token spread, overlap duration and overlap throughput in concurrent Markdown and CSV reports.",
+        )
         parser.add_argument("--save-result", type=str, help="File to save results to")
         parser.add_argument(
             "--format",
@@ -441,6 +446,7 @@ class BenchmarkConfig(BaseModel):
             book_url=args.book_url,
             post_run_cmd=args.post_run_cmd,
             concurrency_levels=args.concurrency,
+            concurrency_details=args.concurrency_details,
             save_result=args.save_result,
             result_format=args.format,
             save_total_throughput_timeseries=args.save_total_throughput_timeseries,

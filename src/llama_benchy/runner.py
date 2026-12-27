@@ -248,7 +248,8 @@ class BenchmarkRunner:
                     max_concurrency=max(self.config.concurrency_levels) if self.config.concurrency_levels else 1
                 )
 
-            self.results.save_report(self.config.save_result, self.config.result_format, max(self.config.concurrency_levels) if self.config.concurrency_levels else 1)
+            self.results.save_report(self.config.save_result, self.config.result_format, max_concurrency,
+                                     concurrency_details=self.config.concurrency_details)
 
         except (asyncio.CancelledError, KeyboardInterrupt, BenchmarkFailure) as e:
             if self.results.runs:
@@ -269,7 +270,8 @@ class BenchmarkRunner:
                             prefix_caching_enabled=self.config.enable_prefix_caching,
                             max_concurrency=max_concurrency
                         )
-                    self.results.save_report(self.config.save_result, self.config.result_format, max_concurrency)
+                    self.results.save_report(self.config.save_result, self.config.result_format, max_concurrency,
+                                             concurrency_details=self.config.concurrency_details)
             
             if isinstance(e, BenchmarkFailure):
                 sys.exit(1)
