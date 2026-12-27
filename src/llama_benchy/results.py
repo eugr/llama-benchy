@@ -37,6 +37,10 @@ class BenchmarkRun(BaseModel):
     pp_req_throughput: Optional[BenchmarkMetric] = Field(None, description="Prefill tokens per second (per request)")
     tg_throughput: Optional[BenchmarkMetric] = Field(None, description="Generation tokens per second (total)")
     tg_req_throughput: Optional[BenchmarkMetric] = Field(None, description="Generation tokens per second (per request)")
+    batch_elapsed_ms: Optional[BenchmarkMetric] = Field(None, description="First request start to final response completion (ms)")
+    first_token_spread_ms: Optional[BenchmarkMetric] = Field(None, description="Time between first and last stream starts (ms)")
+    tg_overlap_ms: Optional[BenchmarkMetric] = Field(None, description="Common generation interval (ms)")
+    tg_overlap_throughput: Optional[BenchmarkMetric] = Field(None, description="Tokens per second in the common generation interval")
     peak_throughput: Optional[BenchmarkMetric] = Field(None, description="Peak generation tokens per second (total)")
     peak_req_throughput: Optional[BenchmarkMetric] = Field(None, description="Peak generation tokens per second (per request)")
     ttfr: Optional[BenchmarkMetric] = Field(None, description="Time to First Response (ms)")
@@ -160,6 +164,10 @@ class BenchmarkResults:
         
         agg_batch_pp_throughputs: List[float] = []
         agg_batch_tg_throughputs: List[float] = []
+        elapsed: List[float] = []
+        spreads: List[float] = []
+        overlaps: List[float] = []
+        overlap_rates: List[float] = []
         agg_peak_throughputs: List[float] = []
         agg_peak_req_throughputs: List[float] = []
         
@@ -167,6 +175,22 @@ class BenchmarkResults:
         agg_req_throughput_series: List[List[TimeSeries]] = []
 
         for batch in run_results:
+            # A partial batch cannot describe the requested concurrency. Use token
+            # timestamps, not role-only chunks or protocol completion times.
+            complete = concurrency > 1 and len(batch) == concurrency and all(r and not r.error for r in batch)
+            if complete and all(r.end_ts >= r.start_ts for r in batch):
+                elapsed.append(max(r.end_ts for r in batch) - min(r.start_ts for r in batch))
+            if complete and all(r.token_timestamps for r in batch):
+                starts = [r.token_timestamps[0] for r in batch]
+                start = max(starts)
+                end = min(r.token_timestamps[-1] for r in batch)
+                spreads.append(start - min(starts))
+                overlaps.append(max(0.0, end - start))
+                if end > start:
+                    # The last stream's first block starts the clock. Count the
+                    # entire final block of the first stream to finish.
+                    tokens = sum(start < t <= end for r in batch for t in r.token_timestamps)
+                    overlap_rates.append(tokens / (end - start))
             self._process_batch(
                 batch, 
                 expected_pp_tokens, 
@@ -211,6 +235,10 @@ class BenchmarkResults:
             pp_req_throughput=run_metric_pp_req_throughput,
             tg_throughput=run_metric_tg_throughput,
             tg_req_throughput=run_metric_tg_req_throughput,
+            batch_elapsed_ms=self._calculate_metric(elapsed, 1000),
+            first_token_spread_ms=self._calculate_metric(spreads, 1000),
+            tg_overlap_ms=self._calculate_metric(overlaps, 1000),
+            tg_overlap_throughput=self._calculate_metric(overlap_rates),
             peak_throughput=run_metric_peak_throughput,
             peak_req_throughput=run_metric_peak_req_throughput,
             ttfr=run_metric_ttfr,
@@ -390,6 +418,10 @@ class BenchmarkResults:
                     rows.append({
                         "model": self.model_name or "Unknown",
                         "test_name": f"ctx_tg @ d{run.context_size}{c_suffix}",
+                        "elapsed": run.batch_elapsed_ms,
+                        "spread": run.first_token_spread_ms,
+                        "overlap": run.tg_overlap_ms,
+                        "overlap_ts": run.tg_overlap_throughput,
                         "t_s": run.tg_throughput,
                         "t_s_req": run.tg_req_throughput,
                         "peak_ts": run.peak_throughput,
@@ -421,6 +453,10 @@ class BenchmarkResults:
                     rows.append({
                         "model": self.model_name or "Unknown",
                         "test_name": f"tg{run.response_size}{d_suffix}{c_suffix}",
+                        "elapsed": run.batch_elapsed_ms,
+                        "spread": run.first_token_spread_ms,
+                        "overlap": run.tg_overlap_ms,
+                        "overlap_ts": run.tg_overlap_throughput,
                         "t_s": run.tg_throughput,
                         "t_s_req": run.tg_req_throughput,
                         "peak_ts": run.peak_throughput,
@@ -431,7 +467,7 @@ class BenchmarkResults:
                     })
         return rows
 
-    def _generate_md_report(self, concurrency: int) -> str:
+    def _generate_md_report(self, concurrency: int, concurrency_details: bool = False) -> str:
         rows = self._generate_rows()
         if not rows:
             return "No results collected. Check if the model is generating tokens."
@@ -468,9 +504,13 @@ class BenchmarkResults:
             ] for row in rows]
             headers = ["model", "test", ts_header, "peak t/s", "ttfr (ms)", "est_ppt (ms)", "e2e_ttft (ms)"]
 
-        return tabulate(data, headers=headers, tablefmt="pipe", colalign=("left", "right", "right", "right", "right", "right", "right", "right", "right") if concurrency > 1 else ("left", "right", "right", "right", "right", "right", "right"))
+        if concurrency > 1 and concurrency_details:
+            headers.extend(["batch (ms)", "start spread (ms)", "overlap (ms)", "overlap t/s"])
+            for values, row in zip(data, rows):
+                values.extend(fmt(row.get(k)) for k in ("elapsed", "spread", "overlap", "overlap_ts"))
+        return tabulate(data, headers=headers, tablefmt="pipe", colalign=("left",) + ("right",) * (len(headers) - 1))
 
-    def save_report(self, filename: Optional[str], format: str, concurrency: int = 1):
+    def save_report(self, filename: Optional[str], format: str, concurrency: int = 1, concurrency_details: bool = False):
         msg = ""
         if filename:
             msg += f"Saving results to {filename} in {format.upper()} format...\n"
@@ -480,7 +520,7 @@ class BenchmarkResults:
         print(f"{msg}\n")
 
         if format == "md":
-            output = self._generate_md_report(concurrency)
+            output = self._generate_md_report(concurrency, concurrency_details)
             if filename:
                 with open(filename, "w") as f:
                     f.write(output)
@@ -509,6 +549,8 @@ class BenchmarkResults:
              csv_rows = []
              headers = ["model", "test_name", "t_s_mean", "t_s_std", "t_s_req_mean", "t_s_req_std", "peak_ts_mean", "peak_ts_std", "peak_ts_req_mean", "peak_ts_req_std", "ttfr_mean", "ttfr_std", "est_ppt_mean", "est_ppt_std", "e2e_ttft_mean", "e2e_ttft_std"]
              
+             extra = ("batch_elapsed_ms", "first_token_spread_ms", "tg_overlap_ms", "tg_overlap_throughput") if concurrency > 1 and concurrency_details else ()
+             headers.extend(f"{field}_{suffix}" for field in extra for suffix in ("mean", "std"))
              for r in rows:
                  row = {
                      "model": r["model"],
@@ -528,6 +570,10 @@ class BenchmarkResults:
                      "e2e_ttft_mean": r["e2e_ttft"].mean if r["e2e_ttft"] else None,
                      "e2e_ttft_std": r["e2e_ttft"].std if r["e2e_ttft"] else None,
                  }
+                 for field, key in zip(extra, ("elapsed", "spread", "overlap", "overlap_ts")):
+                     metric = r.get(key)
+                     row[field + "_mean"] = metric.mean if metric else None
+                     row[field + "_std"] = metric.std if metric else None
                  csv_rows.append(row)
              
              if filename:

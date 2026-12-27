@@ -104,6 +104,26 @@
           "default": null,
           "description": "Generation tokens per second (per request)"
         },
+        "batch_elapsed_ms": {
+          "anyOf": [{"$ref": "#/$defs/BenchmarkMetric"}, {"type": "null"}],
+          "default": null,
+          "description": "First request start to final response completion (ms)"
+        },
+        "first_token_spread_ms": {
+          "anyOf": [{"$ref": "#/$defs/BenchmarkMetric"}, {"type": "null"}],
+          "default": null,
+          "description": "Time between first and last stream starts (ms)"
+        },
+        "tg_overlap_ms": {
+          "anyOf": [{"$ref": "#/$defs/BenchmarkMetric"}, {"type": "null"}],
+          "default": null,
+          "description": "Common generation interval (ms)"
+        },
+        "tg_overlap_throughput": {
+          "anyOf": [{"$ref": "#/$defs/BenchmarkMetric"}, {"type": "null"}],
+          "default": null,
+          "description": "Tokens per second in the common generation interval"
+        },
         "peak_throughput": {
           "anyOf": [
             {
